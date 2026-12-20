@@ -1,0 +1,4 @@
+fastapi
+uvicorn
+discord.py>=2.3
+pydantic>=2

@@ -1,0 +1,83 @@
+package net.celia.gensoptime.core;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+
+import java.io.IOException;
+import java.nio.file.*;
+import java.util.List;
+import java.util.Locale;
+
+/** Configuración editable (config/gensoptime/config.json). Los patrones se escriben sobre texto YA normalizado. */
+public final class Config {
+    public String apiUrl = "https://TU-DOMINIO/v1/sessions";
+    public String apiToken = "";
+    /** Hosts donde el mod actúa (coincide el host exacto o cualquier subdominio). Vacío = cualquier servidor. */
+    public List<String> allowedHosts = List.of("blurkit.net");
+    public String mode = "Gens OP";
+
+    public int heartbeatSec = 15;
+    public int uploadIntervalSec = 20;
+    /** Tras cambiar de servidor estando dentro, segundos para ver una señal de Gens OP antes de cerrar. */
+    public int switchGraceSec = 20;
+    /** Segundos con un scoreboard "de otra modalidad" para dar por terminada la sesión. */
+    public int scoreboardMissSec = 25;
+    /** Si el reloj salta más que esto (suspensión, congelamiento), la sesión se cierra en el último tick. */
+    public int maxGapSec = 120;
+    /** Al empezar por señal tardía, la entrada se retrocede al último JOIN si fue hace menos de esto. */
+    public int entryBackdateSec = 30;
+
+    /** Palabras (normalizadas) que identifican el título/líneas del scoreboard de Gens OP. Vacío = no usar. */
+    public List<String> scoreboardKeywords = List.of("gens op");
+
+    public List<String> entryStrong = List.of(
+            "^gens op {name} se unio al servidor$",
+            "^gens op equipaste tu armadura gens.*$",
+            "^gens op el vuelo de la isla fue automaticamente activado$");
+    public List<String> exitStrong = List.of(
+            "^gens op {name} abandono el servidor$");
+
+    public boolean notifyInChat = true;
+    /** Registra en calibration.log (solo local) los mensajes del servidor y señales para ajustar patrones. */
+    public boolean calibration = false;
+
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+
+    public boolean hostAllowed(String host) {
+        if (allowedHosts == null || allowedHosts.isEmpty()) return true;
+        if (host == null) return false;
+        String h = host.toLowerCase(Locale.ROOT).trim();
+        int colon = h.lastIndexOf(':');
+        if (colon > 0 && h.indexOf(':') == colon) h = h.substring(0, colon);   // quita :puerto (no toca IPv6)
+        if (h.endsWith(".")) h = h.substring(0, h.length() - 1);
+        for (String a : allowedHosts) {
+            String x = a.toLowerCase(Locale.ROOT);
+            if (h.equals(x) || h.endsWith("." + x)) return true;
+        }
+        return false;
+    }
+
+    public String urlProblem() {
+        if (apiToken == null || apiToken.isBlank()) return "falta apiToken";
+        if (apiUrl == null || apiUrl.contains("TU-DOMINIO")) return "apiUrl sin configurar";
+        boolean local = apiUrl.startsWith("http://127.0.0.1") || apiUrl.startsWith("http://localhost");
+        if (!apiUrl.startsWith("https://") && !local) return "apiUrl debe ser https://";
+        return null;
+    }
+
+    public static Config load(Path dir) {
+        Path f = dir.resolve("config.json");
+        Config c = new Config();
+        try {
+            Files.createDirectories(dir);
+            if (Files.exists(f)) {
+                Config read = GSON.fromJson(Files.readString(f), Config.class);
+                if (read != null) c = read;
+            }
+            Files.writeString(f, GSON.toJson(c));   // reescribe con los campos nuevos que falten
+        } catch (IOException | RuntimeException e) {
+            System.err.println("[gensoptime] config no válida, usando valores por defecto: " + e);
+        }
+        return c;
+    }
+}
