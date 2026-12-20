@@ -137,7 +137,7 @@ public final class GensOpTimeMod implements ClientModInitializer {
         Minecraft mc = Minecraft.getInstance();
         mc.execute(() -> {
             if (mc.player != null)
-                mc.player.displayClientMessage(Component.literal("[GensTime] " + msg).withStyle(ChatFormatting.GRAY), false);
+                mc.gui.getChat().addClientSystemMessage(Component.literal("[GensTime] " + msg).withStyle(ChatFormatting.GRAY));
         });
     }
 
