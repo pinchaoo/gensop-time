@@ -37,6 +37,32 @@ public final class Config {
     public List<String> exitStrong = List.of(
             "^gens op {name} abandono el servidor$");
 
+    // ---------------------------------------------------------------- filtros del chat (solo en tu pantalla)
+    /** Oculta mensajes del servidor que coincidan con hideChat. Solo afecta a tu juego, no al servidor. */
+    public boolean hideEnabled = true;
+    /** Regex sobre texto NORMALIZADO (minúsculas, sin acentos ni símbolos). Se busca con find(). */
+    public List<String> hideChat = List.of(
+            "^pico de mineria .*nivel \\d+",
+            "^buscador de xp .*mascota");
+    /** Oculta el título gigante (y subtítulo) cuando llega un mensaje que coincida con titleTriggers. */
+    public boolean hideTitles = true;
+    public List<String> titleTriggers = List.of("^pico de mineria .*nivel \\d+");
+    /** Durante cuántos segundos se borran los títulos tras la señal. */
+    public int hideTitlesForSec = 4;
+    /** true = borra TODOS los títulos del servidor, sin condición. */
+    public boolean hideAllTitles = false;
+
+    // ---------------------------------------------------------------- alerta cuando te nombran
+    public boolean alertEnabled = true;
+    /** Palabras (normalizadas) que disparan la alerta si aparecen en el CUERPO de un mensaje de chat. */
+    public List<String> alertWords = List.of("pinchaoo");
+    /** Mensajes que nunca disparan alerta (entradas al servidor, avisos de Gens OP...). */
+    public List<String> alertIgnore = List.of(
+            "^gens op ",
+            "(ha entrado|abandono|se unio) al servidor");
+    public boolean alertSound = true;
+    public boolean alertInChat = true;
+
     public boolean notifyInChat = true;
     /** Registra en calibration.log (solo local) los mensajes del servidor y señales para ajustar patrones. */
     public boolean calibration = false;
