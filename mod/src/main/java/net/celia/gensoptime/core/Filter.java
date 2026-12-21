@@ -58,17 +58,16 @@ public final class Filter {
     public boolean shouldHide(String raw) {
         if (!hideOn) return false;
         String n = Norm.of(raw);
-        if (n.isEmpty()) return false;
         long now = System.currentTimeMillis();
-        if (any(adStart, n)) {            // encabezado de un anuncio: se oculta él y lo que venga pegado
+        if (!n.isEmpty() && any(adStart, n)) {   // encabezado de un anuncio: se oculta él y lo que venga pegado
             adUntil = now + adBurstMs;
             return true;
         }
-        if (now < adUntil) {              // resto del anuncio
-            if (any(adEnd, n)) adUntil = 0;
+        if (now < adUntil) {                     // resto del anuncio (incluidas las líneas de adorno sin texto)
+            if (!n.isEmpty() && any(adEnd, n)) adUntil = 0;
             return true;
         }
-        return any(hide, n);
+        return !n.isEmpty() && any(hide, n);
     }
 
     /** ¿Este mensaje indica que viene un título que hay que borrar? */
