@@ -52,7 +52,10 @@ public final class Config {
             "^blurkit network \\d{4}$",
             "^mega lootbox el jugador",
             "^caja gens el jugador",
-            "^renacimiento el jugador .* ha desbloqueado",
+            "^renacimiento ",
+            "^prestigio ",
+            "^blurkit ",
+            "^limpieza los objetos en el suelo",
             "^rachas .* reclamo el dia \\d+ de racha",
             "^gens op the player .* teleported to the island warp");
     /** Mensajes repetitivos que se ocultan (mismo formato). Lista aparte para que los configs ya creados reciban estos valores. */
@@ -66,7 +69,16 @@ public final class Config {
             "anuncios automaticos",
             "^autosell completado",
             "^competencia de mineria",
+            "^competencia de cosecha",
+            "^gens op .* abrio \\d+x .*mega lootbox");
+    /** Encabezados de anuncios de evento. Se ocultan SALVO que el texto tenga alguna palabra de eventKeep. */
+    public List<String> eventStart = List.of(
+            "^nuevo evento iniciado",
             "^evento finalizado");
+    /** Eventos que SÍ quieres ver (se busca en el texto del anuncio). */
+    public List<String> eventKeep = List.of(
+            "mega descuento",
+            "ventas suprema");
     /** Mensaje que marca el final de un anuncio: al verlo se deja de ocultar (también se oculta). */
     public List<String> adFooters = List.of("^blurkit network \\d{4}$");
     /** Milisegundos máximos tras el encabezado durante los que se sigue ocultando, si no llega el final. */
@@ -90,7 +102,12 @@ public final class Config {
             "^gens op ",
             "(ha entrado|abandono|se unio) al servidor");
     public boolean alertSound = true;
-    public boolean alertInChat = true;
+    /** Línea dorada en el chat al nombrarte (apagada por defecto: ya sale el título). */
+    public boolean alertInChat = false;
+    /** Título en pantalla "Usuario te ha mencionado" cuando alguien te nombra. */
+    public boolean mentionTitle = true;
+    /** Cuánto dura el título (en ticks; 20 ticks = 1 segundo). */
+    public int mentionTitleTicks = 40;
 
     // ---------------------------------------------------------------- copiar mensajes del chat
     /** Con el chat abierto, Shift + clic izquierdo sobre un mensaje lo copia completo al portapapeles. */
@@ -115,6 +132,18 @@ public final class Config {
     /** Distancia (en píxeles de la interfaz) desde el borde de abajo de la pantalla. Más grande = más arriba. */
     public int sellHudOffset = 66;
 
+    // ---------------------------------------------------------------- barras de evento (Competencia de Minería / Cosecha)
+    /** Mueve esas barras a un panel encima del scoreboard (en vez de arriba en el centro). */
+    public boolean eventHud = true;
+    /** Palabras (normalizadas) del nombre de la barra para que cuente como evento. */
+    public List<String> eventBarKeywords = List.of("competencia");
+    /** Alto aproximado del scoreboard, para colocar el panel justo encima. Sube o baja este número para ajustarlo. */
+    public int eventHudSidebarHeight = 138;
+    /** Ancho mínimo del panel (parecido al del scoreboard). */
+    public int eventHudMinWidth = 125;
+    /** Separación entre el panel y el scoreboard. */
+    public int eventHudGap = 4;
+
     // ---------------------------------------------------------------- entrar solo a la modalidad
     /** En el lobby: brújula (clic derecho) + clic en la modalidad del menú. Se apaga con "autoJoin": false o /gensoptime autojoin. */
     public boolean autoJoin = true;
@@ -130,7 +159,7 @@ public final class Config {
     public int autoJoinMaxTries = 3;
 
     /** Sube este número cuando cambian los filtros de fábrica: al cargar un config con número menor se reponen. */
-    public static final int PATTERNS_VERSION = 3;
+    public static final int PATTERNS_VERSION = 4;
     public int patternsVersion = 0;
 
     public boolean notifyInChat = true;
@@ -178,6 +207,9 @@ public final class Config {
                 c.adHeaders = d.adHeaders;
                 c.adFooters = d.adFooters;
                 c.adBurstMs = d.adBurstMs;
+                c.eventStart = d.eventStart;
+                c.eventKeep = d.eventKeep;
+                c.alertInChat = d.alertInChat;
                 c.titleTriggers = d.titleTriggers;
                 c.hideTitlesForSec = d.hideTitlesForSec;
                 c.patternsVersion = PATTERNS_VERSION;
