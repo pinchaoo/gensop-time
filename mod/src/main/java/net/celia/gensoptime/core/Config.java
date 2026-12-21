@@ -50,6 +50,11 @@ public final class Config {
             "^crea una isla e invita a tus amigos",
             "^utiliza is para crear tu isla",
             "^blurkit network \\d{4}$");
+    /** Mensajes repetitivos que se ocultan (mismo formato). Lista aparte para que los configs ya creados reciban estos valores. */
+    public List<String> hideSpam = List.of(
+            "^mascotas encontraste una caja de mascota comun",
+            "^booster personal",
+            "^gens op has vendido un total de");
     /** Si llega un mensaje que coincida con adHeaders, se ocultan también TODOS los mensajes que lleguen justo después (el resto del anuncio). */
     public List<String> adHeaders = List.of("anuncios automaticos");
     /** Mensaje que marca el final de un anuncio: al verlo se deja de ocultar (también se oculta). */
@@ -80,6 +85,29 @@ public final class Config {
     public boolean copyEnabled = true;
     /** Muestra "[GensTime] Mensaje copiado" en tu chat al copiar. */
     public boolean copyConfirm = true;
+
+    // ---------------------------------------------------------------- panel "Producción" (reemplaza al mensaje de venta)
+    /** Muestra en pantalla Items/60s y $/60s con los datos del último mensaje de venta de Gens OP. */
+    public boolean prodHud = true;
+    /** Posición del panel en píxeles de la interfaz (desde la esquina superior izquierda). */
+    public int prodHudX = 6;
+    public int prodHudY = 120;
+    /** Si pasan más segundos sin mensaje de venta (saliste de Gens OP), el panel se oculta. */
+    public int prodHudStaleSec = 180;
+
+    // ---------------------------------------------------------------- entrar solo a la modalidad
+    /** En el lobby: brújula (clic derecho) + clic en la modalidad del menú. Se apaga con "autoJoin": false o /gensoptime autojoin. */
+    public boolean autoJoin = true;
+    /** Palabras del título del scoreboard del lobby (normalizadas). Solo se actúa si el scoreboard las tiene. */
+    public List<String> lobbyKeywords = List.of("blurkit");
+    /** Palabras del título del menú de modalidades. */
+    public List<String> menuTitleKeywords = List.of("modalidades");
+    /** Nombre del ítem del menú al que se hace clic (se compara el comienzo del nombre, sin símbolos). */
+    public String autoJoinTarget = "gens op";
+    /** Segundos de espera tras entrar al servidor antes de intentarlo. */
+    public int autoJoinDelaySec = 3;
+    /** Intentos máximos de abrir el menú por cada entrada al servidor. */
+    public int autoJoinMaxTries = 3;
 
     public boolean notifyInChat = true;
     /** Registra en calibration.log (solo local) los mensajes del servidor y señales para ajustar patrones. */
