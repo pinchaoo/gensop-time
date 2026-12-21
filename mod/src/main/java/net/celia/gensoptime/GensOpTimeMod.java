@@ -12,13 +12,16 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.scores.DisplaySlot;
 import net.minecraft.world.scores.Objective;
 import net.minecraft.world.scores.Scoreboard;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.lang.reflect.Method;
 import java.nio.file.Path;
 
 /**
@@ -39,12 +42,16 @@ public final class GensOpTimeMod implements ClientModInitializer {
     private Tracker.Sink sink;
     private int ticks;
     private String lastSidebarTitle = "";
+    private Filter filter;
+    private volatile long hideTitlesUntil;
+    private boolean titleWarned;
 
     @Override
     public void onInitializeClient() {
         Path dir = FabricLoader.getInstance().getConfigDir().resolve("gensoptime");
         cfg = Config.load(dir);
         calib = new CalibrationLog(dir, cfg.calibration);
+        filter = new Filter(cfg);
         box = new Outbox(dir.resolve("state.json"));
         if (box.recoverOpen()) LOG.info("Sesión que quedó abierta en la ejecución anterior: cerrada en su último heartbeat");
 
@@ -82,11 +89,25 @@ public final class GensOpTimeMod implements ClientModInitializer {
         });
 
         // Solo mensajes de SISTEMA (los que envía el servidor). El chat de otros jugadores no pasa por aquí.
-        ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
-            if (overlay) return;   // barra de acción
+        // ALLOW_GAME en vez de GAME: permite ocultar mensajes. El detector de sesiones lo ve ANTES de ocultar.
+        ClientReceiveMessageEvents.ALLOW_GAME.register((message, overlay) -> {
+            if (overlay) return true;   // barra de acción: no se toca
             String raw = message.getString();
             calib.log("CHAT", raw);
-            if (tracker != null) tracker.onChat(raw, System.currentTimeMillis());
+            long now = System.currentTimeMillis();
+            if (tracker != null) tracker.onChat(raw, now);
+
+            if (cfg.hideTitles && filter.triggersTitleHide(raw)) hideTitlesUntil = now + cfg.hideTitlesForSec * 1000L;
+            if (filter.shouldHide(raw)) return false;   // no aparece en tu chat
+
+            String word = filter.alertWord(raw);
+            if (word != null) alert(raw);
+            return true;
+        });
+
+        // Borra el título gigante mientras dure la ventana (o siempre, con hideAllTitles).
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (cfg.hideAllTitles || System.currentTimeMillis() < hideTitlesUntil) clearTitles(client);
         });
 
         // Sondeo 1 vez por segundo: scoreboard + latido + temporizadores
@@ -126,6 +147,27 @@ public final class GensOpTimeMod implements ClientModInitializer {
         String n = Norm.of(title);
         for (String k : cfg.scoreboardKeywords) if (n.contains(Norm.of(k))) return Boolean.TRUE;
         return Boolean.FALSE;
+    }
+
+    /** Sonido + aviso en tu chat cuando alguien te nombra. */
+    private void alert(String raw) {
+        Minecraft mc = Minecraft.getInstance();
+        if (cfg.alertSound) mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.EXPERIENCE_ORB_PICKUP, 1.2F));
+        if (cfg.alertInChat && mc.player != null) {
+            String t = raw.length() > 120 ? raw.substring(0, 120) + "…" : raw;
+            mc.gui.getChat().addClientSystemMessage(
+                    Component.literal("[GensTime] 🔔 Te nombraron: " + t).withStyle(ChatFormatting.GOLD));
+        }
+    }
+
+    /** Borra título y subtítulo en pantalla. Se llama por reflexión: si el nombre cambia en otra versión, solo avisa en el log. */
+    private void clearTitles(Minecraft mc) {
+        try {
+            Method m = mc.gui.getClass().getMethod("clearTitles");
+            m.invoke(mc.gui);
+        } catch (Throwable t) {
+            if (!titleWarned) { titleWarned = true; LOG.warn("No pude borrar el título (¿cambió el nombre del método?): " + t); }
+        }
     }
 
     private void trace(String msg) {
