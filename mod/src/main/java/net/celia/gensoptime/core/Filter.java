@@ -18,8 +18,11 @@ public final class Filter {
     private final List<Pattern> words = new ArrayList<>();
     private final List<Pattern> adStart = new ArrayList<>();
     private final List<Pattern> adEnd = new ArrayList<>();
+    private final List<Pattern> eventStart = new ArrayList<>();
+    private final List<Pattern> eventKeep = new ArrayList<>();
     private final long adBurstMs;
     private volatile long adUntil;
+    private volatile long keepUntil;
 
     public Filter(Config cfg) {
         hideOn = cfg.hideEnabled;
@@ -29,6 +32,8 @@ public final class Filter {
         compile(cfg.hideSpam, hide);
         compile(cfg.adHeaders, adStart);
         compile(cfg.adFooters, adEnd);
+        compile(cfg.eventStart, eventStart);
+        compile(cfg.eventKeep, eventKeep);
         adBurstMs = Math.max(0, cfg.adBurstMs);
         compile(cfg.titleTriggers, titleTriggers);
         compile(cfg.alertIgnore, alertIgnore);
@@ -59,21 +64,46 @@ public final class Filter {
         if (!hideOn) return false;
         String n = Norm.of(raw);
         long now = System.currentTimeMillis();
-        if (!n.isEmpty() && any(adStart, n)) {   // encabezado de un anuncio: se oculta él y lo que venga pegado
+        boolean text = !n.isEmpty();
+        // Evento que SÍ quieres ver (Mega Descuento, Ventas Suprema...): se deja pasar entero.
+        if (text && any(eventKeep, n) && (now < adUntil || any(eventStart, n))) {
+            adUntil = 0;
+            keepUntil = now + adBurstMs;
+            return false;
+        }
+        // Encabezado de un anuncio o de un evento: se oculta él y lo que venga pegado.
+        if (text && (any(adStart, n) || any(eventStart, n))) {
             adUntil = now + adBurstMs;
+            keepUntil = 0;
             return true;
         }
+        if (now < keepUntil) return false;
         if (now < adUntil) {                     // resto del anuncio (incluidas las líneas de adorno sin texto)
-            if (!n.isEmpty() && any(adEnd, n)) adUntil = 0;
+            if (text && any(adEnd, n)) adUntil = 0;
             return true;
         }
-        return !n.isEmpty() && any(hide, n);
+        return text && any(hide, n);
     }
 
     /** ¿Este mensaje indica que viene un título que hay que borrar? */
     public boolean triggersTitleHide(String raw) {
         String n = Norm.of(raw);
         return !n.isEmpty() && any(titleTriggers, n);
+    }
+
+    /** Nombre de quien escribió el mensaje: la última palabra antes del primer "»", ">" o ":". */
+    public String senderOf(String raw) {
+        if (raw == null) return "Alguien";
+        int cut = -1;
+        for (char sep : new char[] {'\u00BB', '>', ':'}) {
+            int i = raw.indexOf(sep);
+            if (i >= 0 && (cut < 0 || i < cut)) cut = i;
+        }
+        if (cut <= 0) return "Alguien";
+        String before = raw.substring(0, cut).strip();
+        int sp = before.lastIndexOf(' ');
+        String name = (sp >= 0 ? before.substring(sp + 1) : before).replaceAll("[^A-Za-z0-9_]", "");
+        return name.isEmpty() ? "Alguien" : name;
     }
 
     /**
