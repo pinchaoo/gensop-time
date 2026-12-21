@@ -1,195 +1,158 @@
 package net.celia.gensoptime;
 
-import net.celia.gensoptime.core.*;
-import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
-import net.fabricmc.loader.api.FabricLoader;
+import com.mojang.blaze3d.platform.InputConstants;
+import net.celia.gensoptime.core.Config;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ServerData;
-import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.client.gui.components.ChatComponent;
+import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.client.multiplayer.chat.GuiMessage;
 import net.minecraft.network.chat.Component;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.world.scores.DisplaySlot;
-import net.minecraft.world.scores.Objective;
-import net.minecraft.world.scores.Scoreboard;
+import net.minecraft.util.FormattedCharSequence;
 import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.nio.file.Path;
+import java.util.List;
 
 /**
- * ÚNICA clase que toca Minecraft/Fabric. Todo lo demás (core/) es Java puro y compartido entre versiones.
- * Para portar a otra versión de Minecraft solo hay que revisar esta clase (ver README, sección "Otras versiones").
- *
- * Qué lee (todo local, solo lectura): mensajes de sistema del servidor, eventos de conexión y el título del
- * scoreboard lateral. No envía nada al servidor de Minecraft.
+ * Shift + clic izquierdo sobre un mensaje del chat (con el chat abierto) = copia el mensaje COMPLETO al portapapeles.
+ * Solo lee lo que ya tienes en pantalla; no envía nada al servidor.
  */
-public final class GensOpTimeMod implements ClientModInitializer {
-    private static final Logger LOG = LoggerFactory.getLogger("gensoptime");
+public final class ChatCopy {
+    private final Config cfg;
+    private final Logger log;
+    private boolean warned;
 
-    private Config cfg;
-    private Outbox box;
-    private Uploader uploader;
-    private CalibrationLog calib;
-    private volatile Tracker tracker;
-    private Tracker.Sink sink;
-    private int ticks;
-    private String lastSidebarTitle = "";
-    private Filter filter;
-    private volatile long hideTitlesUntil;
-    private boolean titleWarned;
+    private static Field trimmedField;
+    private static Field scrollField;
 
-    @Override
-    public void onInitializeClient() {
-        Path dir = FabricLoader.getInstance().getConfigDir().resolve("gensoptime");
-        cfg = Config.load(dir);
-        calib = new CalibrationLog(dir, cfg.calibration);
-        filter = new Filter(cfg);
-        box = new Outbox(dir.resolve("state.json"));
-        if (box.recoverOpen()) LOG.info("Sesión que quedó abierta en la ejecución anterior: cerrada en su último heartbeat");
+    public ChatCopy(Config cfg, Logger log) {
+        this.cfg = cfg;
+        this.log = log;
+    }
 
-        String modVer = FabricLoader.getInstance().getModContainer("gensoptime")
-                .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("dev");
-        String mcVer = FabricLoader.getInstance().getModContainer("minecraft")
-                .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("?");
-        uploader = new Uploader(cfg, box, "gensoptime/" + modVer + " mc" + mcVer, LOG::info, this::chatNotice);
-        uploader.start();
-
-        sink = new Tracker.Sink() {
-            @Override public void onSession(Session s, boolean closed) {
-                box.put(s, closed);
-                if (closed) uploader.flushNow();
-            }
-            @Override public void notice(String msg) { chatNotice(msg); }
-        };
-
-        // Entrada/cambio de servidor. Con un proxy (Velocity) el cambio de modalidad vuelve a disparar JOIN.
-        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
-            String name = client.getUser().getName();
-            if (tracker == null) {
-                String uuid = client.player != null ? client.player.getUUID().toString() : "";
-                tracker = new Tracker(cfg, new Detector(cfg, name), sink, this::trace, name, uuid);
-            }
-            ServerData sd = client.getCurrentServer();
-            String host = sd != null ? sd.ip : "";
-            calib.log("JOIN", "host=" + host);
-            tracker.onJoin(host, System.currentTimeMillis());
+    public void register() {
+        ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
+            if (!(screen instanceof ChatScreen)) return;
+            // Devolver false cancela el clic normal (así Shift+clic no hace otra cosa a la vez).
+            ScreenMouseEvents.allowMouseClick(screen).register((s, event) -> !handle(client, event));
         });
+    }
 
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
-            calib.log("DISCONNECT", "");
-            if (tracker != null) tracker.onDisconnect(System.currentTimeMillis());
-        });
+    /** true = el clic fue nuestro (se copió algo). */
+    private boolean handle(Minecraft mc, MouseButtonEvent event) {
+        if (!cfg.copyEnabled) return false;
+        if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) return false;
+        if (!mc.hasShiftDown()) return false;
+        try {
+            String text = messageAt(mc, event.x(), event.y());
+            if (text == null || text.isBlank()) return false;
+            mc.keyboardHandler.setClipboard(text);
+            if (cfg.copyConfirm) {
+                mc.gui.getChat().addClientSystemMessage(
+                        Component.literal("[GensTime] Mensaje copiado").withStyle(ChatFormatting.GRAY));
+            }
+            return true;
+        } catch (Throwable t) {
+            if (!warned) {
+                warned = true;
+                log.warn("No pude copiar el mensaje del chat (¿cambió algo en esta versión de Minecraft?): " + t);
+            }
+            return false;
+        }
+    }
 
-        // Solo mensajes de SISTEMA (los que envía el servidor). El chat de otros jugadores no pasa por aquí.
-        // ALLOW_GAME en vez de GAME: permite ocultar mensajes. El detector de sesiones lo ve ANTES de ocultar.
-        ClientReceiveMessageEvents.ALLOW_GAME.register((message, overlay) -> {
-            if (overlay) return true;   // barra de acción: no se toca
-            String raw = message.getString();
-            calib.log("CHAT", raw);
-            long now = System.currentTimeMillis();
-            if (tracker != null) tracker.onChat(raw, now);
+    /** Devuelve el texto completo del mensaje que está bajo el mouse, o null si no hay ninguno. */
+    private String messageAt(Minecraft mc, double mouseX, double mouseY) throws ReflectiveOperationException {
+        ChatComponent chat = mc.gui.getChat();
+        if (!chat.isChatFocused()) return null;
 
-            if (cfg.hideTitles && filter.triggersTitleHide(raw)) hideTitlesUntil = now + cfg.hideTitlesForSec * 1000L;
-            if (filter.shouldHide(raw)) return false;   // no aparece en tu chat
+        List<GuiMessage.Line> lines = trimmed(chat);
+        int scroll = scrollPos(chat);
 
-            String word = filter.alertWord(raw);
-            if (word != null) alert(raw);
+        // Misma geometría que usa el chat de Minecraft al dibujarse.
+        double scale = mc.options.chatScale().get();
+        double spacing = mc.options.chatLineSpacing().get();
+        int entryHeight = (int) (9.0 * (spacing + 1.0));
+        int chatBottom = (int) Math.floor((mc.getWindow().getGuiScaledHeight() - 40) / scale);
+        int visible = Math.min(lines.size() - scroll, chat.getLinesPerPage());
+        if (visible <= 0) return null;
+
+        double localX = mouseX / scale - 4.0;
+        double localY = mouseY / scale;
+        int slot = (int) Math.floor((chatBottom - localY) / entryHeight);
+        if (slot < 0 || slot >= visible) return null;
+
+        int idx = slot + scroll;
+        if (idx < 0 || idx >= lines.size()) return null;
+
+        // Hay que tocar el texto (con un poco de margen), no el espacio vacío a la derecha.
+        if (localX < -4.0 || localX > mc.font.width(lines.get(idx).content()) + 8.0) return null;
+
+        // Un mensaje largo ocupa varias líneas: el índice 0 es lo más nuevo y la línea de abajo
+        // de cada mensaje tiene endOfEntry = true. Buscamos desde ahí hacia arriba.
+        int bottom = idx;
+        while (bottom > 0 && !lines.get(bottom).endOfEntry()) bottom--;
+        int top = bottom;
+        while (top + 1 < lines.size() && !lines.get(top + 1).endOfEntry()) top++;
+
+        String original = originalText(lines.get(bottom));
+        if (original != null && !original.isBlank()) return original;
+
+        // Plan B: unir las líneas visibles del mensaje.
+        StringBuilder sb = new StringBuilder();
+        for (int i = top; i >= bottom; i--) {
+            String part = lineText(lines.get(i).content()).strip();
+            if (part.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(part);
+        }
+        return sb.toString();
+    }
+
+    /** Texto original del mensaje completo (sin cortes por el ancho del chat), por reflexión para ser tolerante. */
+    private static String originalText(GuiMessage.Line line) {
+        try {
+            Method parentM = line.getClass().getMethod("parent");
+            Object parent = parentM.invoke(line);
+            if (parent == null) return null;
+            Method contentM = parent.getClass().getMethod("content");
+            Object content = contentM.invoke(parent);
+            return content instanceof Component c ? c.getString() : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String lineText(FormattedCharSequence seq) {
+        StringBuilder sb = new StringBuilder();
+        seq.accept((i, style, cp) -> {
+            sb.appendCodePoint(cp);
             return true;
         });
-
-        // Borra el título gigante mientras dure la ventana (o siempre, con hideAllTitles).
-        ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            if (cfg.hideAllTitles || System.currentTimeMillis() < hideTitlesUntil) clearTitles(client);
-        });
-
-        // Sondeo 1 vez por segundo: scoreboard + latido + temporizadores
-        ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            if (++ticks % 20 != 0 || tracker == null) return;
-            long now = System.currentTimeMillis();
-            if (client.player != null) tracker.onScoreboard(probeScoreboard(client), now);
-            tracker.onTick(now);
-        });
-
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
-            if (tracker != null) tracker.onShutdown(System.currentTimeMillis());
-            uploader.flushAndClose();
-        });
-
-        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
-                dispatcher.register(ClientCommands.literal("gensoptime")
-                        .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal(status())); return 1; })
-                        .then(ClientCommands.literal("flush").executes(ctx -> {
-                            uploader.resetBackoff(); uploader.flushNow();
-                            ctx.getSource().sendFeedback(Component.literal("Enviando pendientes..."));
-                            return 1;
-                        }))));
+        return sb.toString();
     }
 
-    /** true = scoreboard de Gens OP, false = scoreboard de otra cosa, null = no hay scoreboard. */
-    private Boolean probeScoreboard(Minecraft mc) {
-        if (cfg.scoreboardKeywords == null || cfg.scoreboardKeywords.isEmpty() || mc.level == null) return null;
-        Scoreboard sb = mc.level.getScoreboard();
-        Objective obj = sb.getDisplayObjective(DisplaySlot.SIDEBAR);
-        if (obj == null) return null;
-        String title = obj.getDisplayName().getString();
-        if (!title.equals(lastSidebarTitle)) {
-            lastSidebarTitle = title;
-            calib.log("SIDEBAR", title);
+    @SuppressWarnings("unchecked")
+    private static List<GuiMessage.Line> trimmed(ChatComponent chat) throws ReflectiveOperationException {
+        if (trimmedField == null) {
+            Field f = ChatComponent.class.getDeclaredField("trimmedMessages");
+            f.setAccessible(true);
+            trimmedField = f;
         }
-        String n = Norm.of(title);
-        for (String k : cfg.scoreboardKeywords) if (n.contains(Norm.of(k))) return Boolean.TRUE;
-        return Boolean.FALSE;
+        return (List<GuiMessage.Line>) trimmedField.get(chat);
     }
 
-    /** Sonido + aviso en tu chat cuando alguien te nombra. */
-    private void alert(String raw) {
-        Minecraft mc = Minecraft.getInstance();
-        if (cfg.alertSound) mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.EXPERIENCE_ORB_PICKUP, 1.2F));
-        if (cfg.alertInChat && mc.player != null) {
-            String t = raw.length() > 120 ? raw.substring(0, 120) + "…" : raw;
-            mc.gui.getChat().addClientSystemMessage(
-                    Component.literal("[GensTime] 🔔 Te nombraron: " + t).withStyle(ChatFormatting.GOLD));
+    private static int scrollPos(ChatComponent chat) throws ReflectiveOperationException {
+        if (scrollField == null) {
+            Field f = ChatComponent.class.getDeclaredField("chatScrollbarPos");
+            f.setAccessible(true);
+            scrollField = f;
         }
-    }
-
-    /** Borra título y subtítulo en pantalla. Se llama por reflexión: si el nombre cambia en otra versión, solo avisa en el log. */
-    private void clearTitles(Minecraft mc) {
-        try {
-            Method m = mc.gui.getClass().getMethod("clearTitles");
-            m.invoke(mc.gui);
-        } catch (Throwable t) {
-            if (!titleWarned) { titleWarned = true; LOG.warn("No pude borrar el título (¿cambió el nombre del método?): " + t); }
-        }
-    }
-
-    private void trace(String msg) {
-        LOG.debug(msg);
-        calib.log("TRACKER", msg);
-    }
-
-    private void chatNotice(String msg) {
-        Minecraft mc = Minecraft.getInstance();
-        mc.execute(() -> {
-            if (mc.player != null)
-                mc.gui.getChat().addClientSystemMessage(Component.literal("[GensTime] " + msg).withStyle(ChatFormatting.GRAY));
-        });
-    }
-
-    private String status() {
-        Tracker t = tracker;
-        Session cur = t == null ? null : t.current();
-        String problem = cfg.urlProblem();
-        return "[GensTime] " + (cur == null ? "fuera de " + cfg.mode
-                : "dentro de " + cfg.mode + " desde hace " + Tracker.fmt((System.currentTimeMillis() - cur.startMs) / 1000))
-                + " | pendientes de enviar: " + box.pending()
-                + " | envío: " + (problem != null ? "sin configurar (" + problem + ")" : uploader.lastStatus);
+        return scrollField.getInt(chat);
     }
 }
