@@ -16,11 +16,19 @@ public final class Filter {
     private final List<Pattern> titleTriggers = new ArrayList<>();
     private final List<Pattern> alertIgnore = new ArrayList<>();
     private final List<Pattern> words = new ArrayList<>();
+    private final List<Pattern> adStart = new ArrayList<>();
+    private final List<Pattern> adEnd = new ArrayList<>();
+    private final long adBurstMs;
+    private volatile long adUntil;
 
     public Filter(Config cfg) {
         hideOn = cfg.hideEnabled;
         alertOn = cfg.alertEnabled;
         compile(cfg.hideChat, hide);
+        compile(cfg.hideAds, hide);
+        compile(cfg.adHeaders, adStart);
+        compile(cfg.adFooters, adEnd);
+        adBurstMs = Math.max(0, cfg.adBurstMs);
         compile(cfg.titleTriggers, titleTriggers);
         compile(cfg.alertIgnore, alertIgnore);
         if (cfg.alertWords != null) {
@@ -49,7 +57,17 @@ public final class Filter {
     public boolean shouldHide(String raw) {
         if (!hideOn) return false;
         String n = Norm.of(raw);
-        return !n.isEmpty() && any(hide, n);
+        if (n.isEmpty()) return false;
+        long now = System.currentTimeMillis();
+        if (any(adStart, n)) {            // encabezado de un anuncio: se oculta él y lo que venga pegado
+            adUntil = now + adBurstMs;
+            return true;
+        }
+        if (now < adUntil) {              // resto del anuncio
+            if (any(adEnd, n)) adUntil = 0;
+            return true;
+        }
+        return any(hide, n);
     }
 
     /** ¿Este mensaje indica que viene un título que hay que borrar? */
