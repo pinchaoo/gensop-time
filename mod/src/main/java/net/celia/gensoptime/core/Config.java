@@ -49,107 +49,28 @@ public final class Config {
             "^mascotas encontraste un pergamino",
             "^crea una isla e invita a tus amigos",
             "^utiliza is para crear tu isla",
-            "^blurkit network \\d{4}$");
+            "^blurkit network \\d{4}$",
+            "^mega lootbox el jugador",
+            "^caja gens el jugador",
+            "^renacimiento el jugador .* ha desbloqueado",
+            "^rachas .* reclamo el dia \\d+ de racha",
+            "^gens op the player .* teleported to the island warp");
     /** Mensajes repetitivos que se ocultan (mismo formato). Lista aparte para que los configs ya creados reciban estos valores. */
     public List<String> hideSpam = List.of(
             "^mascotas encontraste una caja de mascota comun",
             "^booster personal",
-            "^gens op has vendido un total de");
+            "^gens op has vendido un total de",
+            "^[a-z ]{3,30} felicidades tu .{1,25} ha alcanzado el nivel \\d+");
     /** Si llega un mensaje que coincida con adHeaders, se ocultan también TODOS los mensajes que lleguen justo después (el resto del anuncio). */
-    public List<String> adHeaders = List.of("anuncios automaticos");
+    public List<String> adHeaders = List.of(
+            "anuncios automaticos",
+            "^autosell completado",
+            "^competencia de mineria",
+            "^evento finalizado");
     /** Mensaje que marca el final de un anuncio: al verlo se deja de ocultar (también se oculta). */
     public List<String> adFooters = List.of("^blurkit network \\d{4}$");
     /** Milisegundos máximos tras el encabezado durante los que se sigue ocultando, si no llega el final. */
-    public int adBurstMs = 1000;
+    public int adBurstMs = 500;
     /** Oculta el título gigante (y subtítulo) cuando llega un mensaje que coincida con titleTriggers. */
     public boolean hideTitles = true;
-    public List<String> titleTriggers = List.of("^pico de mineria .*nivel \\d+");
-    /** Durante cuántos segundos se borran los títulos tras la señal. */
-    public int hideTitlesForSec = 4;
-    /** true = borra TODOS los títulos del servidor, sin condición. */
-    public boolean hideAllTitles = false;
-
-    // ---------------------------------------------------------------- alerta cuando te nombran
-    public boolean alertEnabled = true;
-    /** Palabras (normalizadas) que disparan la alerta si aparecen en el CUERPO de un mensaje de chat. */
-    public List<String> alertWords = List.of("pinchaoo");
-    /** Mensajes que nunca disparan alerta (entradas al servidor, avisos de Gens OP...). */
-    public List<String> alertIgnore = List.of(
-            "^gens op ",
-            "(ha entrado|abandono|se unio) al servidor");
-    public boolean alertSound = true;
-    public boolean alertInChat = true;
-
-    // ---------------------------------------------------------------- copiar mensajes del chat
-    /** Con el chat abierto, Shift + clic izquierdo sobre un mensaje lo copia completo al portapapeles. */
-    public boolean copyEnabled = true;
-    /** Muestra "[GensTime] Mensaje copiado" en tu chat al copiar. */
-    public boolean copyConfirm = true;
-
-    // ---------------------------------------------------------------- panel "Producción" (reemplaza al mensaje de venta)
-    /** Muestra en pantalla Items/60s y $/60s con los datos del último mensaje de venta de Gens OP. */
-    public boolean prodHud = true;
-    /** Posición del panel en píxeles de la interfaz (desde la esquina superior izquierda). */
-    public int prodHudX = 6;
-    public int prodHudY = 120;
-    /** Si pasan más segundos sin mensaje de venta (saliste de Gens OP), el panel se oculta. */
-    public int prodHudStaleSec = 180;
-
-    // ---------------------------------------------------------------- entrar solo a la modalidad
-    /** En el lobby: brújula (clic derecho) + clic en la modalidad del menú. Se apaga con "autoJoin": false o /gensoptime autojoin. */
-    public boolean autoJoin = true;
-    /** Palabras del título del scoreboard del lobby (normalizadas). Solo se actúa si el scoreboard las tiene. */
-    public List<String> lobbyKeywords = List.of("blurkit");
-    /** Palabras del título del menú de modalidades. */
-    public List<String> menuTitleKeywords = List.of("modalidades");
-    /** Nombre del ítem del menú al que se hace clic (se compara el comienzo del nombre, sin símbolos). */
-    public String autoJoinTarget = "gens op";
-    /** Segundos de espera tras entrar al servidor antes de intentarlo. */
-    public int autoJoinDelaySec = 3;
-    /** Intentos máximos de abrir el menú por cada entrada al servidor. */
-    public int autoJoinMaxTries = 3;
-
-    public boolean notifyInChat = true;
-    /** Registra en calibration.log (solo local) los mensajes del servidor y señales para ajustar patrones. */
-    public boolean calibration = false;
-
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
-
-    public boolean hostAllowed(String host) {
-        if (allowedHosts == null || allowedHosts.isEmpty()) return true;
-        if (host == null) return false;
-        String h = host.toLowerCase(Locale.ROOT).trim();
-        int colon = h.lastIndexOf(':');
-        if (colon > 0 && h.indexOf(':') == colon) h = h.substring(0, colon);   // quita :puerto (no toca IPv6)
-        if (h.endsWith(".")) h = h.substring(0, h.length() - 1);
-        for (String a : allowedHosts) {
-            String x = a.toLowerCase(Locale.ROOT);
-            if (h.equals(x) || h.endsWith("." + x)) return true;
-        }
-        return false;
-    }
-
-    public String urlProblem() {
-        if (apiToken == null || apiToken.isBlank()) return "falta apiToken";
-        if (apiUrl == null || apiUrl.contains("TU-DOMINIO")) return "apiUrl sin configurar";
-        boolean local = apiUrl.startsWith("http://127.0.0.1") || apiUrl.startsWith("http://localhost");
-        if (!apiUrl.startsWith("https://") && !local) return "apiUrl debe ser https://";
-        return null;
-    }
-
-    public static Config load(Path dir) {
-        Path f = dir.resolve("config.json");
-        Config c = new Config();
-        try {
-            Files.createDirectories(dir);
-            if (Files.exists(f)) {
-                Config read = GSON.fromJson(Files.readString(f), Config.class);
-                if (read != null) c = read;
-            }
-            Files.writeString(f, GSON.toJson(c));   // reescribe con los campos nuevos que falten
-        } catch (IOException | RuntimeException e) {
-            System.err.println("[gensoptime] config no válida, usando valores por defecto: " + e);
-        }
-        return c;
-    }
-}
+    public
