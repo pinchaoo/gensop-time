@@ -26,6 +26,7 @@ public final class Filter {
         alertOn = cfg.alertEnabled;
         compile(cfg.hideChat, hide);
         compile(cfg.hideAds, hide);
+        compile(cfg.hideSpam, hide);
         compile(cfg.adHeaders, adStart);
         compile(cfg.adFooters, adEnd);
         adBurstMs = Math.max(0, cfg.adBurstMs);
