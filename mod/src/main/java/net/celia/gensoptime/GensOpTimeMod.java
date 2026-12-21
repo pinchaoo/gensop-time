@@ -48,7 +48,9 @@ public final class GensOpTimeMod implements ClientModInitializer {
     private final AutoSell autoSell = new AutoSell();
     private AutoJoin autoJoin;
     private volatile long hideTitlesUntil;
+    private volatile long mentionTitleUntil;
     private boolean titleWarned;
+    private boolean mentionWarned;
 
     @Override
     public void onInitializeClient() {
@@ -59,6 +61,7 @@ public final class GensOpTimeMod implements ClientModInitializer {
         new ChatCopy(cfg, LOG).register();   // Shift + clic en un mensaje del chat = copiarlo
         new ProductionHud(cfg, production).register();   // panel "Producción" en pantalla
         new AutoSellHud(cfg, autoSell).register();       // valores del AutoSell sobre la barra de inventario
+        new EventHud(cfg, LOG).register();               // barras de evento (minería/cosecha) en un panel sobre el scoreboard
         autoJoin = new AutoJoin(cfg, LOG, this::chatNotice);   // entrar solo a la modalidad desde el lobby
         box = new Outbox(dir.resolve("state.json"));
         if (box.recoverOpen()) LOG.info("Sesión que quedó abierta en la ejecución anterior: cerrada en su último heartbeat");
@@ -118,7 +121,8 @@ public final class GensOpTimeMod implements ClientModInitializer {
 
         // Borra el título gigante mientras dure la ventana (o siempre, con hideAllTitles).
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            if (cfg.hideAllTitles || System.currentTimeMillis() < hideTitlesUntil) clearTitles(client);
+            long t = System.currentTimeMillis();
+            if ((cfg.hideAllTitles || t < hideTitlesUntil) && t >= mentionTitleUntil) clearTitles(client);
         });
 
         ClientTickEvents.END_CLIENT_TICK.register(autoJoin::onTick);
@@ -171,10 +175,26 @@ public final class GensOpTimeMod implements ClientModInitializer {
     private void alert(String raw) {
         Minecraft mc = Minecraft.getInstance();
         if (cfg.alertSound) mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.EXPERIENCE_ORB_PICKUP, 1.2F));
+        if (cfg.mentionTitle) showMentionTitle(mc, raw);
         if (cfg.alertInChat && mc.player != null) {
             String t = raw.length() > 120 ? raw.substring(0, 120) + "…" : raw;
             mc.gui.getChat().addClientSystemMessage(
                     Component.literal("[GensTime] 🔔 Te nombraron: " + t).withStyle(ChatFormatting.GOLD));
+        }
+    }
+
+    /** Título grande "Usuario te ha mencionado". Usa el sistema de títulos del juego (por reflexión, tolerante a cambios). */
+    private void showMentionTitle(Minecraft mc, String raw) {
+        try {
+            Component title = Component.literal(filter.senderOf(raw)).withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+                    .append(Component.literal(" te ha mencionado").withStyle(ChatFormatting.WHITE));
+            Class<?> c = mc.gui.getClass();
+            c.getMethod("setTimes", int.class, int.class, int.class).invoke(mc.gui, 5, cfg.mentionTitleTicks, 10);
+            c.getMethod("setSubtitle", Component.class).invoke(mc.gui, Component.empty());
+            c.getMethod("setTitle", Component.class).invoke(mc.gui, title);
+            mentionTitleUntil = System.currentTimeMillis() + (15L + cfg.mentionTitleTicks) * 50L;
+        } catch (Throwable t) {
+            if (!mentionWarned) { mentionWarned = true; LOG.warn("No pude mostrar el título de mención: " + t); }
         }
     }
 
