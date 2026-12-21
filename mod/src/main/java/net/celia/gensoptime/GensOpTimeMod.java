@@ -45,6 +45,7 @@ public final class GensOpTimeMod implements ClientModInitializer {
     private String lastSidebarTitle = "";
     private Filter filter;
     private final Production production = new Production();
+    private final AutoSell autoSell = new AutoSell();
     private AutoJoin autoJoin;
     private volatile long hideTitlesUntil;
     private boolean titleWarned;
@@ -57,6 +58,7 @@ public final class GensOpTimeMod implements ClientModInitializer {
         filter = new Filter(cfg);
         new ChatCopy(cfg, LOG).register();   // Shift + clic en un mensaje del chat = copiarlo
         new ProductionHud(cfg, production).register();   // panel "Producción" en pantalla
+        new AutoSellHud(cfg, autoSell).register();       // valores del AutoSell sobre la barra de inventario
         autoJoin = new AutoJoin(cfg, LOG, this::chatNotice);   // entrar solo a la modalidad desde el lobby
         box = new Outbox(dir.resolve("state.json"));
         if (box.recoverOpen()) LOG.info("Sesión que quedó abierta en la ejecución anterior: cerrada en su último heartbeat");
@@ -104,6 +106,7 @@ public final class GensOpTimeMod implements ClientModInitializer {
             long now = System.currentTimeMillis();
             if (tracker != null) tracker.onChat(raw, now);
             production.offer(raw, now);   // guarda Items/60s y $/60s del mensaje de venta (aunque se oculte)
+            autoSell.offer(raw, now);     // guarda Dinero/Experiencia/Tokens del AutoSell (aunque se oculte)
 
             if (cfg.hideTitles && filter.triggersTitleHide(raw)) hideTitlesUntil = now + cfg.hideTitlesForSec * 1000L;
             if (filter.shouldHide(raw)) return false;   // no aparece en tu chat
