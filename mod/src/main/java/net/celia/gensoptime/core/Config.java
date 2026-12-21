@@ -44,6 +44,18 @@ public final class Config {
     public List<String> hideChat = List.of(
             "^pico de mineria .*nivel \\d+",
             "^buscador de xp .*mascota");
+    /** Anuncios y avisos repetitivos del servidor que también se ocultan (mismo formato que hideChat). Se añaden aparte para que los configs viejos los reciban. */
+    public List<String> hideAds = List.of(
+            "^mascotas encontraste un pergamino",
+            "^crea una isla e invita a tus amigos",
+            "^utiliza is para crear tu isla",
+            "^blurkit network \\d{4}$");
+    /** Si llega un mensaje que coincida con adHeaders, se ocultan también TODOS los mensajes que lleguen justo después (el resto del anuncio). */
+    public List<String> adHeaders = List.of("anuncios automaticos");
+    /** Mensaje que marca el final de un anuncio: al verlo se deja de ocultar (también se oculta). */
+    public List<String> adFooters = List.of("^blurkit network \\d{4}$");
+    /** Milisegundos máximos tras el encabezado durante los que se sigue ocultando, si no llega el final. */
+    public int adBurstMs = 1000;
     /** Oculta el título gigante (y subtítulo) cuando llega un mensaje que coincida con titleTriggers. */
     public boolean hideTitles = true;
     public List<String> titleTriggers = List.of("^pico de mineria .*nivel \\d+");
@@ -62,6 +74,12 @@ public final class Config {
             "(ha entrado|abandono|se unio) al servidor");
     public boolean alertSound = true;
     public boolean alertInChat = true;
+
+    // ---------------------------------------------------------------- copiar mensajes del chat
+    /** Con el chat abierto, Shift + clic izquierdo sobre un mensaje lo copia completo al portapapeles. */
+    public boolean copyEnabled = true;
+    /** Muestra "[GensTime] Mensaje copiado" en tu chat al copiar. */
+    public boolean copyConfirm = true;
 
     public boolean notifyInChat = true;
     /** Registra en calibration.log (solo local) los mensajes del servidor y señales para ajustar patrones. */
