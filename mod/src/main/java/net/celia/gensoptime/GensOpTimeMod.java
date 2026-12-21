@@ -29,7 +29,8 @@ import java.nio.file.Path;
  * Para portar a otra versión de Minecraft solo hay que revisar esta clase (ver README, sección "Otras versiones").
  *
  * Qué lee (todo local, solo lectura): mensajes de sistema del servidor, eventos de conexión y el título del
- * scoreboard lateral. No envía nada al servidor de Minecraft.
+ * scoreboard lateral. Solo si activas autoJoin (ver AutoJoin) hace clic en la brújula y en el menú del lobby,
+ * igual que lo harías a mano; el resto no envía nada al servidor de Minecraft.
  */
 public final class GensOpTimeMod implements ClientModInitializer {
     private static final Logger LOG = LoggerFactory.getLogger("gensoptime");
@@ -43,6 +44,8 @@ public final class GensOpTimeMod implements ClientModInitializer {
     private int ticks;
     private String lastSidebarTitle = "";
     private Filter filter;
+    private final Production production = new Production();
+    private AutoJoin autoJoin;
     private volatile long hideTitlesUntil;
     private boolean titleWarned;
 
@@ -53,6 +56,8 @@ public final class GensOpTimeMod implements ClientModInitializer {
         calib = new CalibrationLog(dir, cfg.calibration);
         filter = new Filter(cfg);
         new ChatCopy(cfg, LOG).register();   // Shift + clic en un mensaje del chat = copiarlo
+        new ProductionHud(cfg, production).register();   // panel "Producción" en pantalla
+        autoJoin = new AutoJoin(cfg, LOG, this::chatNotice);   // entrar solo a la modalidad desde el lobby
         box = new Outbox(dir.resolve("state.json"));
         if (box.recoverOpen()) LOG.info("Sesión que quedó abierta en la ejecución anterior: cerrada en su último heartbeat");
 
@@ -81,6 +86,7 @@ public final class GensOpTimeMod implements ClientModInitializer {
             ServerData sd = client.getCurrentServer();
             String host = sd != null ? sd.ip : "";
             calib.log("JOIN", "host=" + host);
+            autoJoin.onJoin(System.currentTimeMillis());
             tracker.onJoin(host, System.currentTimeMillis());
         });
 
@@ -97,6 +103,7 @@ public final class GensOpTimeMod implements ClientModInitializer {
             calib.log("CHAT", raw);
             long now = System.currentTimeMillis();
             if (tracker != null) tracker.onChat(raw, now);
+            production.offer(raw, now);   // guarda Items/60s y $/60s del mensaje de venta (aunque se oculte)
 
             if (cfg.hideTitles && filter.triggersTitleHide(raw)) hideTitlesUntil = now + cfg.hideTitlesForSec * 1000L;
             if (filter.shouldHide(raw)) return false;   // no aparece en tu chat
@@ -110,6 +117,8 @@ public final class GensOpTimeMod implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (cfg.hideAllTitles || System.currentTimeMillis() < hideTitlesUntil) clearTitles(client);
         });
+
+        ClientTickEvents.END_CLIENT_TICK.register(autoJoin::onTick);
 
         // Sondeo 1 vez por segundo: scoreboard + latido + temporizadores
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
@@ -127,6 +136,11 @@ public final class GensOpTimeMod implements ClientModInitializer {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
                 dispatcher.register(ClientCommands.literal("gensoptime")
                         .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal(status())); return 1; })
+                        .then(ClientCommands.literal("autojoin").executes(ctx -> {
+                            boolean on = autoJoin.toggle();
+                            ctx.getSource().sendFeedback(Component.literal("[GensTime] Entrar solo a la modalidad: " + (on ? "activado" : "desactivado")));
+                            return 1;
+                        }))
                         .then(ClientCommands.literal("flush").executes(ctx -> {
                             uploader.resetBackoff(); uploader.flushNow();
                             ctx.getSource().sendFeedback(Component.literal("Enviando pendientes..."));
