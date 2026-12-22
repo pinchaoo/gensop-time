@@ -5,6 +5,7 @@ import net.celia.gensoptime.core.Norm;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.events.ContainerEventHandler;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
@@ -203,7 +204,11 @@ public final class AutoLogin {
             if (o instanceof AbstractWidget w && !(o instanceof EditBox)
                     && matchesAny(Norm.of(w.getMessage().getString()), cfg.autoLoginButtons)) { button = w; break; }
         }
-        if (box == null || button == null) return;   // todavía está cargando la pantalla
+        if (box == null || button == null) {   // todavía cargando, o la pantalla cambió
+            log.info("AutoLogin: no veo " + (box == null ? "el cuadro de la clave" : "el botón Acceso"));
+            acted(now);
+            return;
+        }
 
         if (loginStage == 0) {            // 1.º: clic en el cuadro y escribir la clave
             box.setFocused(true);
@@ -323,15 +328,13 @@ public final class AutoLogin {
         return sb.toString().trim();
     }
 
-    /** Recorre los componentes de la pantalla (por reflexión: children()). */
+    /** Recorre los componentes de la pantalla, incluidos los que van dentro de contenedores con scroll. */
     private void collect(Object node, List<Object> out, int depth) {
-        if (node == null || depth > 6) return;
+        if (node == null || depth > 12) return;
         out.add(node);
-        try {
-            Object r = node.getClass().getMethod("children").invoke(node);
-            if (r instanceof List<?> l) for (Object c : l) collect(c, out, depth + 1);
-        } catch (Throwable ignored) {
-            // este componente no tiene hijos
+        // Llamada directa: por reflexión fallaba en los contenedores privados (el cuadro de la clave está en uno)
+        if (node instanceof ContainerEventHandler parent) {
+            for (Object child : parent.children()) collect(child, out, depth + 1);
         }
     }
 
