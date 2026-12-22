@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "net.celia.gensoptime.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["ChatAccessor"],
+  "injectors": { "defaultRequire": 1 }
+}
