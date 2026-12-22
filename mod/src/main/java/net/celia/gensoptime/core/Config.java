@@ -159,6 +159,26 @@ public final class Config {
     public int autoJoinMaxTries = 3;
 
     /** Sube este número cuando cambian los filtros de fábrica: al cargar un config con número menor se reponen. */
+    // ---------------------------------------------------------------- abrir el juego y entrar solo (con contraseña)
+    /** Apagado por defecto. La clave queda en TU config.json en texto plano: no lo subas a GitHub ni lo compartas. */
+    public boolean autoLogin = false;
+    public String autoLoginPassword = "";
+    /** Texto que debe contener el nombre o la IP del servidor en tu lista de Multijugador. */
+    public String autoLoginServer = "blurkit";
+    public int autoLoginDelaySec = 3;
+    public List<String> autoLoginTitleKeywords = List.of("contrasena", "password", "clave");
+    public List<String> autoLoginButtons = List.of("acceso", "iniciar sesion", "login", "entrar");
+
+    /** Si te echan o falla la conexión (pantalla "Volver a la lista de servidores"), vuelve a entrar solo. Requiere autoLogin. */
+    public boolean autoReconnect = true;
+    /** Espera antes del 1.er reintento; se duplica en cada intento (15, 30, 60, 120 s...) hasta un máximo de 120 s. */
+    public int autoReconnectDelaySec = 15;
+    public int autoReconnectMaxTries = 8;
+    /** Si el motivo de la desconexión contiene alguna de estas palabras (sin acentos), NO se reintenta. */
+    public List<String> autoReconnectStopWords = List.of(
+            "contrasena", "password", "baneado", "banned", "expulsado permanentemente", "lista blanca", "whitelist");
+    public List<String> autoReconnectButtons = List.of("volver a la lista de servidores", "back to server list");
+
     public static final int PATTERNS_VERSION = 4;
     public int patternsVersion = 0;
 
