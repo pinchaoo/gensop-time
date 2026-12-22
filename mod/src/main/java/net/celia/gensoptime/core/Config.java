@@ -166,6 +166,14 @@ public final class Config {
     /** Texto que debe contener el nombre o la IP del servidor en tu lista de Multijugador. */
     public String autoLoginServer = "blurkit";
     public int autoLoginDelaySec = 3;
+    /** Segundos de espera ANTES de cada paso (pulsar un botón, escribir la clave...), contados desde que aparece la pantalla. */
+    public int autoLoginStepSec = 5;
+    /** true = cada vez que aparezca la pantalla principal vuelve a pulsar Multijugador y a entrar. false = solo la 1.ª vez. */
+    public boolean autoLoginEveryTime = true;
+    /** Freno: máximo de entradas seguidas que fallan o duran menos de 1 minuto. */
+    public int autoLoginMaxEntries = 10;
+    public List<String> autoLoginMultiplayerButtons = List.of("multijugador", "multiplayer");
+    public List<String> autoLoginJoinButtons = List.of("entrar al servidor", "join server");
     public List<String> autoLoginTitleKeywords = List.of("contrasena", "password", "clave");
     public List<String> autoLoginButtons = List.of("acceso", "iniciar sesion", "login", "entrar");
 
