@@ -47,6 +47,7 @@ public final class GensOpTimeMod implements ClientModInitializer {
     private final Production production = new Production();
     private final AutoSell autoSell = new AutoSell();
     private AutoJoin autoJoin;
+    private AutoLogin autoLogin;
     private volatile long hideTitlesUntil;
     private volatile long mentionTitleUntil;
     private boolean titleWarned;
@@ -62,6 +63,7 @@ public final class GensOpTimeMod implements ClientModInitializer {
         new ProductionHud(cfg, production).register();   // panel "Producción" en pantalla
         new AutoSellHud(cfg, autoSell).register();       // valores del AutoSell sobre la barra de inventario
         new EventHud(cfg, LOG).register();               // barras de evento (minería/cosecha) en un panel sobre el scoreboard
+        autoLogin = new AutoLogin(cfg, LOG, this::chatNotice);   // abrir el juego y entrar solo al servidor
         autoJoin = new AutoJoin(cfg, LOG, this::chatNotice);   // entrar solo a la modalidad desde el lobby
         box = new Outbox(dir.resolve("state.json"));
         if (box.recoverOpen()) LOG.info("Sesión que quedó abierta en la ejecución anterior: cerrada en su último heartbeat");
@@ -92,6 +94,7 @@ public final class GensOpTimeMod implements ClientModInitializer {
             String host = sd != null ? sd.ip : "";
             calib.log("JOIN", "host=" + host);
             autoJoin.onJoin(System.currentTimeMillis());
+            autoLogin.onJoin();
             tracker.onJoin(host, System.currentTimeMillis());
         });
 
@@ -125,6 +128,7 @@ public final class GensOpTimeMod implements ClientModInitializer {
             if ((cfg.hideAllTitles || t < hideTitlesUntil) && t >= mentionTitleUntil) clearTitles(client);
         });
 
+        ClientTickEvents.END_CLIENT_TICK.register(autoLogin::onTick);
         ClientTickEvents.END_CLIENT_TICK.register(autoJoin::onTick);
 
         // Sondeo 1 vez por segundo: scoreboard + latido + temporizadores
