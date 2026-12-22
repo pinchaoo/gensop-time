@@ -20,9 +20,10 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * Abre el juego y entra solo: pantalla principal -> Multijugador -> tu servidor -> pantalla de contraseña
- * (escribe la clave y pulsa "Acceso"). Después sigue el AutoJoin. Es lo mismo que harías a mano.
- * Apagado por defecto: actívalo con "autoLogin": true y tu clave en "autoLoginPassword" del config.json.
+ * Abre el juego y entra solo, pulsando los botones como lo harías tú, con una espera entre paso y paso:
+ * pantalla principal -> Multijugador -> tu servidor -> pantalla de contraseña (clic en el cuadro, escribe la
+ * clave, pulsa "Acceso"). Después sigue el AutoJoin. Si te echan, vuelve a entrar (salvo motivos graves).
+ * Apagado por defecto: "autoLogin": true y tu clave en "autoLoginPassword" del config.json.
  * La clave solo se escribe en servidores de "allowedHosts" y como máximo 2 veces por conexión.
  */
 public final class AutoLogin {
@@ -30,11 +31,10 @@ public final class AutoLogin {
     private final Logger log;
     private final Consumer<String> notice;
     private final boolean enabled;
-    private int ticks, multiOpens, loginTries, loginStage;
-    private boolean connectedOnce, failedOnce;
-    private long titleSeenMs, multiOpenedMs, lastLoginMs, joinedMs, reconnectAt, backPressedMs;
-    private int reconnectTries;
-    private boolean reconnectStopped;
+    private int ticks, entryTries, joinTries, loginTries, loginStage, reconnectTries;
+    private boolean connectedOnce, failedOnce, reconnectStopped;
+    private long lastActionMs, screenSeenMs, joinedMs, reconnectAt;
+    private Class<?> lastScreenClass;
 
     public AutoLogin(Config cfg, Logger log, Consumer<String> notice) {
         this.cfg = cfg;
@@ -42,6 +42,7 @@ public final class AutoLogin {
         this.notice = notice;
         this.enabled = cfg.autoLogin && cfg.autoLoginPassword != null && !cfg.autoLoginPassword.isBlank();
         if (cfg.autoLogin && !enabled) log.warn("AutoLogin: está activado pero falta autoLoginPassword en el config.json");
+        if (enabled) log.info("AutoLogin: activo (espera " + cfg.autoLoginStepSec + " s entre pasos)");
     }
 
     /** Nueva conexión al servidor. */
@@ -58,29 +59,168 @@ public final class AutoLogin {
         try {
             long now = System.currentTimeMillis();
             Screen s = mc.screen;
+            Class<?> cur = s == null ? null : s.getClass();
+            if (cur != lastScreenClass) {   // apareció una pantalla nueva: la espera de 5 s empieza aquí
+                lastScreenClass = cur;
+                screenSeenMs = now;
+                if (cur != null) log.info("AutoLogin: pantalla " + cur.getSimpleName());
+            }
+
             if (mc.level == null) {
                 if (s != null && isDisconnected(s)) { onDisconnected(mc, s, now); return; }
-                if (s instanceof TitleScreen) {
-                    if (connectedOnce || multiOpens >= 2) return;
-                    if (titleSeenMs == 0) titleSeenMs = now;
-                    if (now - titleSeenMs >= cfg.autoLoginDelaySec * 1000L) {
-                        multiOpens++;
-                        multiOpenedMs = now;
-                        mc.setScreen(new JoinMultiplayerScreen(s));
-                    }
-                } else if (s instanceof JoinMultiplayerScreen) {
-                    if (connectedOnce) return;
-                    if (multiOpenedMs == 0) multiOpenedMs = now;
-                    if (now - multiOpenedMs >= 1500) joinServer(mc, s);   // da tiempo a cargar la lista
-                } else {
-                    dialogLogin(mc, s, now);   // por si la pantalla de clave sale antes de cargar el mundo
-                }
-                return;
+                if (s instanceof TitleScreen) { onTitle(mc, s, now); return; }
+                if (s instanceof JoinMultiplayerScreen) { onMultiplayer(mc, s, now); return; }
             }
             dialogLogin(mc, s, now);
         } catch (Throwable t) {
             fail(t);
         }
+    }
+
+    private boolean ready(long now) {
+        return now - Math.max(lastActionMs, screenSeenMs) >= cfg.autoLoginStepSec * 1000L;
+    }
+
+    private void acted(long now) { lastActionMs = now; }
+
+    // ------------------------------------------------------------------ pantalla principal -> Multijugador
+    private void onTitle(Minecraft mc, Screen s, long now) throws Exception {
+        if (joinedMs > 0 && now - joinedMs > 60_000) { entryTries = 0; joinedMs = 0; }   // estuvo conectado un buen rato
+        if (!cfg.autoLoginEveryTime && connectedOnce) return;
+        if (entryTries >= cfg.autoLoginMaxEntries || !ready(now)) return;
+        entryTries++;
+        joinTries = 0;
+        if (pressByLabel(s, cfg.autoLoginMultiplayerButtons, false)) {
+            log.info("AutoLogin: pulsé Multijugador");
+        } else {
+            log.info("AutoLogin: no vi el botón Multijugador, abro la pantalla directamente");
+            mc.setScreen(new JoinMultiplayerScreen(s));
+        }
+        acted(now);
+    }
+
+    // ------------------------------------------------------------------ Multijugador -> servidor
+    private void onMultiplayer(Minecraft mc, Screen s, long now) throws Exception {
+        if (!ready(now) || joinTries >= 3) return;
+        joinTries++;
+        acted(now);
+
+        ServerData target = findServer(s);
+        if (target == null) {
+            log.warn("AutoLogin: no encuentro en tu lista de servidores uno que contenga \"" + cfg.autoLoginServer + "\"");
+            joinTries = 99;
+            return;
+        }
+        try {
+            invokeJoin(s, target);
+            log.info("AutoLogin: conectando a " + target.ip);
+        } catch (Throwable t) {
+            log.info("AutoLogin: no pude llamar a join directo (" + t + "); selecciono el servidor y pulso el botón");
+            selectAndPress(s, target);
+        }
+    }
+
+    private ServerData findServer(Screen s) throws Exception {
+        Object list = null;
+        for (Class<?> c = s.getClass(); c != null && list == null; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (f.getType().getSimpleName().equals("ServerList")) { f.setAccessible(true); list = f.get(s); break; }
+            }
+        }
+        if (list == null) throw new NoSuchFieldException("ServerList en la pantalla Multijugador");
+        Method size = list.getClass().getMethod("size");
+        Method get = list.getClass().getMethod("get", int.class);
+        String key = Norm.of(cfg.autoLoginServer);
+        int n = (Integer) size.invoke(list);
+        for (int i = 0; i < n; i++) {
+            ServerData d = (ServerData) get.invoke(list, i);
+            if (Norm.of(d.name).contains(key) || Norm.of(d.ip).contains(key)) return d;
+        }
+        return null;
+    }
+
+    private void invokeJoin(Screen s, ServerData target) throws Exception {
+        Method join = null;
+        for (Class<?> c = s.getClass(); c != null && join == null; c = c.getSuperclass()) {
+            for (Method m : c.getDeclaredMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if (p.length == 1 && p[0] == ServerData.class && m.getReturnType() == void.class) {
+                    if (join == null || m.getName().equals("join")) join = m;
+                }
+            }
+        }
+        if (join == null) throw new NoSuchMethodException("join(ServerData)");
+        join.setAccessible(true);
+        join.invoke(s, target);
+    }
+
+    /** Plan B: marca el servidor en la lista (como un clic) y pulsa "Entrar al servidor". */
+    private void selectAndPress(Screen s, ServerData target) throws Exception {
+        Object list = null;
+        for (Class<?> c = s.getClass(); c != null && list == null; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (f.getType().getSimpleName().contains("SelectionList")) { f.setAccessible(true); list = f.get(s); break; }
+            }
+        }
+        if (list == null) throw new NoSuchFieldException("lista de servidores");
+        Object entry = null;
+        Object kids = list.getClass().getMethod("children").invoke(list);
+        if (kids instanceof List<?> l) {
+            for (Object e : l) {
+                try {
+                    Object d = e.getClass().getMethod("getServerData").invoke(e);
+                    if (d instanceof ServerData sd && sd.ip.equals(target.ip)) { entry = e; break; }
+                } catch (Throwable ignored) {
+                    // esta fila no es un servidor (red local, buscando...)
+                }
+            }
+        }
+        if (entry == null) throw new IllegalStateException("no encuentro la fila del servidor");
+        for (Method m : list.getClass().getMethods()) {
+            if (m.getName().equals("setSelected") && m.getParameterCount() == 1 && m.getParameterTypes()[0].isInstance(entry)) {
+                m.invoke(list, entry);
+                break;
+            }
+        }
+        if (!pressByLabel(s, cfg.autoLoginJoinButtons, true)) throw new IllegalStateException("no vi el botón Entrar al servidor");
+        log.info("AutoLogin: seleccioné el servidor y pulsé Entrar");
+    }
+
+    // ------------------------------------------------------------------ pantalla de contraseña
+    private void dialogLogin(Minecraft mc, Screen s, long now) throws Exception {
+        if (s == null || loginTries >= 2) return;
+        ServerData sd = mc.getCurrentServer();
+        if (sd == null || !cfg.hostAllowed(sd.ip)) return;   // la clave solo va a tu servidor
+        if (!containsAny(Norm.of(s.getTitle().getString()), cfg.autoLoginTitleKeywords)) return;
+        if (!ready(now)) return;
+
+        List<Object> nodes = new ArrayList<>();
+        collect(s, nodes, 0);
+        EditBox box = null;
+        for (Object o : nodes) if (o instanceof EditBox e) { box = e; break; }
+        AbstractWidget button = null;
+        for (Object o : nodes) {
+            if (o instanceof AbstractWidget w && !(o instanceof EditBox)
+                    && matchesAny(Norm.of(w.getMessage().getString()), cfg.autoLoginButtons)) { button = w; break; }
+        }
+        if (box == null || button == null) return;   // todavía está cargando la pantalla
+
+        if (loginStage == 0) {            // 1.º: clic en el cuadro y escribir la clave
+            box.setFocused(true);
+            try { s.setFocused(box); } catch (Throwable ignored) { /* el foco del cuadro ya está puesto */ }
+            box.setValue(cfg.autoLoginPassword);
+            loginStage = 1;
+            acted(now);
+            log.info("AutoLogin: hice clic en el cuadro y escribí la clave");
+            return;
+        }
+        if (!cfg.autoLoginPassword.equals(box.getValue())) { loginStage = 0; return; }
+        loginTries++;                     // 2.º: pulsar "Acceso"
+        loginStage = 0;
+        acted(now);
+        press(button);
+        log.info("AutoLogin: pulsé Acceso (intento " + loginTries + ")");
+        notice.accept("Contraseña enviada (intento " + loginTries + ").");
     }
 
     // ------------------------------------------------------------------ reconexión automática
@@ -94,7 +234,7 @@ public final class AutoLogin {
         if (!cfg.autoReconnect || reconnectStopped) return;
 
         if (reconnectAt == 0) {   // primera vez que se ve esta pantalla de error
-            if (joinedMs > 0 && now - joinedMs > 60_000) reconnectTries = 0;   // estuvo conectado un buen rato
+            if (joinedMs > 0 && now - joinedMs > 60_000) reconnectTries = 0;
             joinedMs = 0;
             String reason = screenText(s);
             if (containsAny(reason, cfg.autoReconnectStopWords)) {
@@ -113,31 +253,47 @@ public final class AutoLogin {
             log.info("AutoLogin: desconectado (" + reason + "). Reintento " + reconnectTries + " en " + waitSec + " s");
             return;
         }
-        if (now < reconnectAt || now - backPressedMs < 3000) return;
-
-        List<Object> nodes = new ArrayList<>();
-        collect(s, nodes, 0);
-        for (Object o : nodes) {
-            if (o instanceof AbstractWidget w && matchesAny(Norm.of(w.getMessage().getString()), cfg.autoReconnectButtons)) {
-                backPressedMs = now;
-                press(w);
-                reconnectAt = 0;
-                connectedOnce = false;     // vuelve a entrar al servidor desde Multijugador
-                multiOpens = 0;
-                multiOpenedMs = 0;
-                titleSeenMs = 0;
-                loginTries = 0;
-                loginStage = 0;
-                return;
-            }
+        if (now < reconnectAt) return;
+        if (pressByLabel(s, cfg.autoReconnectButtons, false)) {
+            reconnectAt = 0;
+            joinTries = 0;
+            loginTries = 0;
+            loginStage = 0;
+            acted(now);
+            log.info("AutoLogin: pulsé Volver a la lista de servidores");
         }
     }
 
+    // ------------------------------------------------------------------ utilidades
     private static boolean matchesAny(String label, List<String> keys) {
         if (label.isEmpty() || keys == null) return false;
         for (String k : keys) {
             String n = Norm.of(k);
             if (!n.isEmpty() && label.contains(n)) return true;
+        }
+        return false;
+    }
+
+    private static boolean containsAny(String text, List<String> keys) {
+        if (keys == null) return false;
+        for (String k : keys) {
+            String n = Norm.of(k);
+            if (!n.isEmpty() && text.contains(n)) return true;
+        }
+        return false;
+    }
+
+    /** Busca un botón por su texto y lo pulsa. Con onlyActive ignora los botones apagados (grises). */
+    private boolean pressByLabel(Screen s, List<String> keys, boolean onlyActive) throws Exception {
+        List<Object> nodes = new ArrayList<>();
+        collect(s, nodes, 0);
+        for (Object o : nodes) {
+            if (o instanceof AbstractWidget w && !(o instanceof EditBox)
+                    && matchesAny(Norm.of(w.getMessage().getString()), keys)) {
+                if (onlyActive && !w.active) continue;
+                press(w);
+                return true;
+            }
         }
         return false;
     }
@@ -165,96 +321,6 @@ public final class AutoLogin {
             }
         }
         return sb.toString().trim();
-    }
-
-    // ------------------------------------------------------------------ Multijugador -> servidor
-    private void joinServer(Minecraft mc, Screen s) throws Exception {
-        connectedOnce = true;   // un solo intento por ejecución del juego
-        Object list = null;
-        for (Class<?> c = s.getClass(); c != null && list == null; c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (f.getType().getSimpleName().equals("ServerList")) { f.setAccessible(true); list = f.get(s); break; }
-            }
-        }
-        if (list == null) throw new NoSuchFieldException("ServerList en la pantalla Multijugador");
-
-        Method size = list.getClass().getMethod("size");
-        Method get = list.getClass().getMethod("get", int.class);
-        String key = Norm.of(cfg.autoLoginServer);
-        ServerData target = null;
-        int n = (Integer) size.invoke(list);
-        for (int i = 0; i < n && target == null; i++) {
-            ServerData d = (ServerData) get.invoke(list, i);
-            if (Norm.of(d.name).contains(key) || Norm.of(d.ip).contains(key)) target = d;
-        }
-        if (target == null) {
-            log.warn("AutoLogin: no encuentro en tu lista de servidores uno que contenga \"" + cfg.autoLoginServer + "\"");
-            return;
-        }
-
-        Method join = null;
-        for (Class<?> c = s.getClass(); c != null && join == null; c = c.getSuperclass()) {
-            for (Method m : c.getDeclaredMethods()) {
-                Class<?>[] p = m.getParameterTypes();
-                if (p.length == 1 && p[0] == ServerData.class && m.getReturnType() == void.class) {
-                    if (join == null || m.getName().equals("join")) join = m;
-                }
-            }
-        }
-        if (join == null) throw new NoSuchMethodException("join(ServerData)");
-        join.setAccessible(true);
-        join.invoke(s, target);
-        log.info("AutoLogin: conectando a " + target.ip);
-    }
-
-    // ------------------------------------------------------------------ pantalla de contraseña
-    private void dialogLogin(Minecraft mc, Screen s, long now) throws Exception {
-        if (s == null || loginTries >= 2) return;
-        ServerData sd = mc.getCurrentServer();
-        if (sd == null || !cfg.hostAllowed(sd.ip)) return;   // la clave solo va a tu servidor
-        if (!containsAny(Norm.of(s.getTitle().getString()), cfg.autoLoginTitleKeywords)) return;
-        if (now - lastLoginMs < 4000) return;
-
-        List<Object> nodes = new ArrayList<>();
-        collect(s, nodes, 0);
-        EditBox box = null;
-        for (Object o : nodes) if (o instanceof EditBox e) { box = e; break; }
-        AbstractWidget button = null;
-        for (Object o : nodes) {
-            if (o instanceof AbstractWidget w && !(o instanceof EditBox)
-                    && matchesButton(Norm.of(w.getMessage().getString()))) { button = w; break; }
-        }
-        if (box == null || button == null) return;   // todavía está cargando la pantalla
-
-        if (loginStage == 0) {            // 1.º: escribir la clave
-            box.setValue(cfg.autoLoginPassword);
-            loginStage = 1;
-            return;
-        }
-        if (!cfg.autoLoginPassword.equals(box.getValue())) { loginStage = 0; return; }
-        loginTries++;                     // 2.º: pulsar "Acceso"
-        loginStage = 0;
-        lastLoginMs = now;
-        press(button);
-        notice.accept("Contraseña enviada (intento " + loginTries + ").");
-    }
-
-    private boolean matchesButton(String label) {
-        if (label.isEmpty() || cfg.autoLoginButtons == null) return false;
-        for (String k : cfg.autoLoginButtons) {
-            String n = Norm.of(k);
-            if (!n.isEmpty() && (label.equals(n) || label.contains(n))) return true;
-        }
-        return false;
-    }
-
-    private static boolean containsAny(String text, List<String> keys) {
-        if (keys == null) return false;
-        for (String k : keys) {
-            String n = Norm.of(k);
-            if (!n.isEmpty() && text.contains(n)) return true;
-        }
-        return false;
     }
 
     /** Recorre los componentes de la pantalla (por reflexión: children()). */
@@ -299,7 +365,8 @@ public final class AutoLogin {
     private void fail(Throwable t) {
         if (failedOnce) return;
         failedOnce = true;
-        connectedOnce = true;
+        entryTries = 99;
+        joinTries = 99;
         loginTries = 99;
         log.warn("AutoLogin: no pude continuar solo (¿cambió algo en esta versión de Minecraft?): " + t);
     }
