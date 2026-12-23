@@ -116,6 +116,19 @@ public final class EventHud {
         }
     }
 
+    /** Texto de todas las barras de arriba (boosters y eventos). */
+    public List<String> barTexts() {
+        List<String> out = new ArrayList<>();
+        Map<Object, Object> map = bossMap();
+        if (map == null) return out;
+        try {
+            for (Object ev : map.values()) out.add(nameOf(ev).getString());
+        } catch (Throwable t) {
+            fail(t);
+        }
+        return out;
+    }
+
     private boolean isEvent(Object ev) throws Exception {
         if (cfg.eventBarKeywords == null) return false;
         String n = Norm.of(nameOf(ev).getString());

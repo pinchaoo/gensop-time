@@ -7,6 +7,7 @@ import net.minecraft.client.gui.components.AbstractButton;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.events.ContainerEventHandler;
+import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
@@ -40,17 +41,20 @@ public final class AutoLogin {
     private int badPassword;
     private long lastActionMs, screenSeenMs, joinedMs, reconnectAt;
     private Class<?> lastScreenClass;
+    private volatile boolean insideMode;
 
     public AutoLogin(Config cfg, Logger log, Consumer<String> notice) {
         this.cfg = cfg;
         this.log = log;
         this.notice = notice;
-        this.enabled = cfg.autoLogin && cfg.autoLoginPassword != null && !cfg.autoLoginPassword.isBlank();
+        this.enabled = cfg.autoLoginPassword != null && !cfg.autoLoginPassword.isBlank();
         if (cfg.autoLogin && !enabled) log.warn("AutoLogin: está activado pero falta autoLoginPassword en el config.json");
-        if (enabled) log.info("AutoLogin v3: activo (espera 3 s entre pasos)");
+        if (enabled && cfg.autoLogin) log.info("AutoLogin v3: activo (espera 3 s entre pasos)");
     }
 
     /** Nueva conexión al servidor. */
+    public void setInside(boolean inside) { insideMode = inside; }
+
     public void onJoin() {
         connectedOnce = true;
         joinedMs = System.currentTimeMillis();
@@ -59,7 +63,7 @@ public final class AutoLogin {
     }
 
     public void onTick(Minecraft mc) {
-        if (!enabled || ++ticks % 10 != 0) return;   // 2 veces por segundo
+        if (!enabled || !cfg.autoLogin || ++ticks % 10 != 0) return;   // 2 veces por segundo
         try {
             long now = System.currentTimeMillis();
             Screen s = mc.screen;
@@ -74,6 +78,13 @@ public final class AutoLogin {
                 if (s != null && isDisconnected(s)) { onDisconnected(mc, s, now); return; }
                 if (s instanceof TitleScreen) { onTitle(mc, s, now); return; }
                 if (s instanceof JoinMultiplayerScreen) { onMultiplayer(mc, s, now); return; }
+            }
+            // Menú de pausa abierto 5 s: "Volver al juego" para que sigan los demás pasos
+            if (s instanceof PauseScreen) {
+                if (!insideMode && now - screenSeenMs >= 5000 && pressByLabel(s, List.of("volver al juego", "back to game"), false)) {
+                    log.info("AutoLogin: pulsé Volver al juego");
+                }
+                return;
             }
             dialogLogin(mc, s, now);
         } catch (Throwable t) {

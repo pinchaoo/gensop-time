@@ -23,6 +23,15 @@ import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.Method;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.Screens;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.PauseScreen;
 
 /**
  * ÚNICA clase que toca Minecraft/Fabric. Todo lo demás (core/) es Java puro y compartido entre versiones.
@@ -48,6 +57,10 @@ public final class GensOpTimeMod implements ClientModInitializer {
     private final AutoSell autoSell = new AutoSell();
     private AutoJoin autoJoin;
     private AutoLogin autoLogin;
+    private DayHud dayHud;
+    private Ui ui;
+    private Boxes boxes;
+    private final Inventario inventario = new Inventario();
     private volatile long hideTitlesUntil;
     private volatile long mentionTitleUntil;
     private boolean titleWarned;
@@ -57,13 +70,28 @@ public final class GensOpTimeMod implements ClientModInitializer {
     public void onInitializeClient() {
         Path dir = FabricLoader.getInstance().getConfigDir().resolve("gensoptime");
         cfg = Config.load(dir);
+        ui = new Ui(dir);
+        cfg.hideTitles = ui.on("titles", cfg.hideTitles);
+        cfg.copyEnabled = ui.on("copy", cfg.copyEnabled);
+        cfg.prodHud = ui.on("prod", cfg.prodHud);
+        cfg.sellHud = ui.on("sell", cfg.sellHud);
+        cfg.eventHud = ui.on("event", cfg.eventHud);
+        cfg.autoJoin = ui.on("join", cfg.autoJoin);
+        cfg.autoLogin = ui.on("login", cfg.autoLogin);
         calib = new CalibrationLog(dir, cfg.calibration);
         filter = new Filter(cfg);
+        cfg.hideEnabled = ui.on("hide", cfg.hideEnabled);
+        cfg.alertEnabled = ui.on("alert", cfg.alertEnabled);
         new ChatCopy(cfg, LOG).register();   // Shift + clic en un mensaje del chat = copiarlo
         new ProductionHud(cfg, production).register();   // panel "Producción" en pantalla
         new AutoSellHud(cfg, autoSell).register();       // valores del AutoSell sobre la barra de inventario
-        new EventHud(cfg, LOG).register();               // barras de evento (minería/cosecha) en un panel sobre el scoreboard
+        EventHud eventHud = new EventHud(cfg, LOG);      // barras de evento (minería/cosecha) en un panel sobre el scoreboard
+        eventHud.register();
         autoLogin = new AutoLogin(cfg, LOG, this::chatNotice);   // abrir el juego y entrar solo al servidor
+        dayHud = new DayHud(dir);   // cuadro con el total del día, encima del chat
+        boxes = new Boxes(ui, dayHud, eventHud);
+        boxes.register();
+        registerScreens();
         autoJoin = new AutoJoin(cfg, LOG, this::chatNotice);   // entrar solo a la modalidad desde el lobby
         box = new Outbox(dir.resolve("state.json"));
         if (box.recoverOpen()) LOG.info("Sesión que quedó abierta en la ejecución anterior: cerrada en su último heartbeat");
@@ -115,10 +143,12 @@ public final class GensOpTimeMod implements ClientModInitializer {
             autoSell.offer(raw, now);     // guarda Dinero/Experiencia/Tokens del AutoSell (aunque se oculte)
 
             if (cfg.hideTitles && filter.triggersTitleHide(raw)) hideTitlesUntil = now + cfg.hideTitlesForSec * 1000L;
-            if (filter.shouldHide(raw)) return false;   // no aparece en tu chat
+            boolean orbsMessage = boxes.offer(raw);
+            if (orbsMessage && ui.on("hideOrbs", false)) return false;
+            if (cfg.hideEnabled && filter.shouldHide(raw)) return false;   // no aparece en tu chat
 
             String word = filter.alertWord(raw);
-            if (word != null) alert(raw);
+            if (cfg.alertEnabled && word != null) alert(raw);
             return true;
         });
 
@@ -131,6 +161,14 @@ public final class GensOpTimeMod implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(autoLogin::onTick);
         ClientTickEvents.END_CLIENT_TICK.register(autoJoin::onTick);
 
+        ClientTickEvents.END_CLIENT_TICK.register(client ->
+{
+            boolean inside = client.level != null && tracker != null && tracker.isInside();
+            dayHud.tick(inside);
+            autoLogin.setInside(inside);
+            inventario.tick(client);
+        });
+
         // Sondeo 1 vez por segundo: scoreboard + latido + temporizadores
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (++ticks % 20 != 0 || tracker == null) return;
@@ -142,11 +180,22 @@ public final class GensOpTimeMod implements ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             if (tracker != null) tracker.onShutdown(System.currentTimeMillis());
             uploader.flushAndClose();
+            dayHud.save();
         });
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
                 dispatcher.register(ClientCommands.literal("gensoptime")
-                        .executes(ctx -> { ctx.getSource().sendFeedback(Component.literal(status())); return 1; })
+                        .executes(ctx -> {
+                            boolean on = !ui.on("day.on", true);
+                            ui.set("day.on", on);
+                            ui.save();
+                            ctx.getSource().sendFeedback(Component.literal("[GensTime] Cuadro del día: " + (on ? "visible" : "oculto")));
+                            return 1;
+                        })
+                        .then(ClientCommands.literal("estado").executes(ctx -> {
+                            ctx.getSource().sendFeedback(Component.literal(status()));
+                            return 1;
+                        }))
                         .then(ClientCommands.literal("autojoin").executes(ctx -> {
                             boolean on = autoJoin.toggle();
                             ctx.getSource().sendFeedback(Component.literal("[GensTime] Entrar solo a la modalidad: " + (on ? "activado" : "desactivado")));
@@ -157,6 +206,51 @@ public final class GensOpTimeMod implements ClientModInitializer {
                             ctx.getSource().sendFeedback(Component.literal("Enviando pendientes..."));
                             return 1;
                         }))));
+    }
+
+    /** Botón "GensTime" en el menú de Esc y botones del inventario. */
+    private void registerScreens() {
+        ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
+            inventario.addButtons(screen);
+            if (!(screen instanceof PauseScreen)) return;
+            int x = width / 2 + 106, y = height / 4 + 8;
+            for (AbstractWidget w : Screens.getWidgets(screen)) {
+                if (Norm.of(w.getMessage().getString()).contains("volver al juego")) {
+                    x = w.getX() + w.getWidth() + 4;
+                    y = w.getY();
+                }
+            }
+            Screens.getWidgets(screen).add(Button.builder(Component.literal("GensTime"),
+                    b -> client.setScreen(new SettingsScreen(screen, ui, boxes, toggles()))).bounds(x, y, 70, 20).build());
+        });
+    }
+
+    private List<SettingsScreen.Toggle> toggles() {
+        List<SettingsScreen.Toggle> t = new ArrayList<>();
+        t.add(toggle("Cuadro del día", "day.on", () -> ui.on("day.on", true), v -> { }));
+        t.add(toggle("Cuadro boosters", "boost.on", () -> ui.on("boost.on", true), v -> { }));
+        t.add(toggle("Cuadro orbes", "orbs.on", () -> ui.on("orbs.on", true), v -> { }));
+        t.add(toggle("Cuadro objetivo", "goal.on", () -> ui.on("goal.on", true), v -> { }));
+        t.add(toggle("Ocultar msj ORBES", "hideOrbs", () -> ui.on("hideOrbs", false), v -> { }));
+        t.add(toggle("Filtro del chat", "hide", () -> cfg.hideEnabled, v -> cfg.hideEnabled = v));
+        t.add(toggle("Ocultar títulos", "titles", () -> cfg.hideTitles, v -> cfg.hideTitles = v));
+        t.add(toggle("Aviso de mención", "alert", () -> cfg.alertEnabled, v -> cfg.alertEnabled = v));
+        t.add(toggle("Copiar chat", "copy", () -> cfg.copyEnabled, v -> cfg.copyEnabled = v));
+        t.add(toggle("Panel producción", "prod", () -> cfg.prodHud, v -> cfg.prodHud = v));
+        t.add(toggle("AutoSell", "sell", () -> cfg.sellHud, v -> cfg.sellHud = v));
+        t.add(toggle("Panel eventos", "event", () -> cfg.eventHud, v -> cfg.eventHud = v));
+        t.add(toggle("Entrar a Gens OP", "join", () -> cfg.autoJoin, v -> cfg.autoJoin = autoJoin.toggle()));
+        t.add(toggle("Auto inicio", "login", () -> cfg.autoLogin, v -> cfg.autoLogin = v));
+        return t;
+    }
+
+    private SettingsScreen.Toggle toggle(String name, String key, BooleanSupplier get, Consumer<Boolean> set) {
+        return new SettingsScreen.Toggle(name, get, () -> {
+            boolean v = !get.getAsBoolean();
+            ui.set(key, v);
+            set.accept(v);
+            ui.save();
+        });
     }
 
     /** true = scoreboard de Gens OP, false = scoreboard de otra cosa, null = no hay scoreboard. */
